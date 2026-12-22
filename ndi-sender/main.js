@@ -126,7 +126,7 @@ async function ensureServer() {
   if (await ping(pageUrl.origin + '/')) {
     const port = pageUrl.port || '80';
     const msg = `Another program is already using port ${port} (${pageUrl.origin} is not the lyrics server), so the lyrics page can't start there.\n\n` +
-      `Close that program, or start Worship Lyrics on another port, for example:\n  --url http://localhost:8090/`;
+      `Close that program, or start Worship Lyrics on another port, for example:\n  --url=http://localhost:8090/`;
     log(msg.replace(/\n+/g, ' '));
     dialog.showMessageBox({ type: 'warning', title: 'Worship Lyrics', message: 'Port ' + port + ' is in use', detail: msg });
     return;

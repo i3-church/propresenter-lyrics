@@ -16,7 +16,8 @@ ProPresenter no Windows). Branch: `windows-port`.
 | Carregar o runtime NDI via koffi | ✅ verificado | NDI 6.4, `C:\Program Files\NDI\NDI 6 Tools\Runtime\Processing.NDI.Lib.x64.dll` |
 | Sender NDI (Electron) em modo mock | ✅ verificado | Fonte `<PC> (Lyrics)` 1920×1080 aparece e é recebida pelo `ndi-probe` |
 | Fluidez | ⚠️ ~51–54 fps | Alvo 60. Gargalo: captura bitmap (~10 ms/frame na thread principal) |
-| Teste com ProPresenter de verdade | ⏳ pendente | Precisa configurar rede (57807), entrada NDI e prop no ProPresenter |
+| Teste com ProPresenter de verdade | ✅ funciona (dev) | 2026-12-22, ProPresenter em pt-BR: letras chegam, prop + look ok. Rolagem "um pouco engasgada" no laptop de dev (sem GPU dedicada, sobrecarregado) |
+| Teste no PC da igreja | ⏳ 2026-12-23 | Decide se precisa da leitura D3D11 |
 | Build `.exe` (`npm run build`) | ⏳ não testado | Código pronto em `build.js` |
 | "Start with Windows" | ⏳ não testado | Item no menu da bandeja |
 
@@ -81,8 +82,22 @@ node tools\ndi-probe.js Lyrics --seconds 12     # mede a fluidez
 
 ## Próximos passos
 
-1. Teste real com ProPresenter (Settings → Network porta 57807; entrada NDI "Lyrics", Alpha Straight;
-   prop + look "Lyrics View" — ver README).
-2. Decidir se ~52 fps basta; senão, implementar leitura da textura D3D11 (`iosurface.js` equivalente).
+1. Teste no PC da igreja (ver "Instalar no PC da igreja" abaixo). No ProPresenter em português, os
+   Props ficam no painel direito (Show Controls); o editor do prop abre com duplo clique.
+2. Com o resultado do PC da igreja, decidir se ~52 fps basta; senão, implementar leitura da textura D3D11 (`iosurface.js` equivalente).
 3. Testar `npm run build` e o `.exe` empacotado; testar "Start with Windows".
 4. Commit / PR no fork.
+
+## Instalar no PC da igreja
+
+1. Instalar Node.js LTS (Windows), Git e NDI Tools.
+2. PowerShell:
+   ```powershell
+   git clone -b windows-port https://github.com/i3-church/propresenter-lyrics
+   cd propresenter-lyrics\ndi-sender
+   npm install
+   node node_modules\electron\install.js   # só se npm start reclamar do Electron
+   npm start -- --verbose
+   ```
+3. Configurar o ProPresenter como no README (rede 57807, entrada NDI Straight, prop e look "Lyrics View").
+4. Observar fluidez na saída e os fps no log (`--verbose`).
