@@ -1,23 +1,16 @@
-// Minimal NDI sender, calling the NDI runtime (libndi.dylib) directly through koffi.
-// No native module to compile, so it keeps working across Electron upgrades.
+// Minimal NDI sender, calling the NDI runtime (libndi.dylib on macOS, Processing.NDI.Lib.x64.dll on
+// Windows) directly through koffi. No native module to compile, so it keeps working across
+// Electron upgrades.
 //
 // Only the handful of NDI calls we need: create a sender, send BGRA video frames, count receivers.
 
 const koffi = require('koffi');
-const fs = require('node:fs');
-const path = require('node:path');
-
-const LIB_PATHS = [
-  process.env.NDI_LIB,
-  path.join(__dirname, 'vendor', 'libndi.dylib'),                  // bundled into the built app
-  '/usr/local/lib/libndi.dylib',                                   // NDI Tools / NDI runtime
-  '/Library/NDI SDK for Apple/lib/macOS/libndi.dylib',              // NDI SDK
-  '/Applications/NDI Video Monitor.app/Contents/Frameworks/libndi.dylib',
-].filter(Boolean);
+const IS_MAC = process.platform === 'darwin';
+const { findNdiLib } = require('./ndi-lib-path');
 
 function loadNdi() {
-  for (const p of LIB_PATHS) if (fs.existsSync(p)) return { lib: koffi.load(p), path: p };
-  throw new Error('NDI runtime not found. Install NDI Tools (ndi.video/tools) or set NDI_LIB to libndi.dylib.\nLooked in:\n  ' + LIB_PATHS.join('\n  '));
+  const p = findNdiLib();
+  return { lib: koffi.load(p), path: p };
 }
 
 const { lib, path: libPath } = loadNdi();
@@ -78,16 +71,46 @@ const FOURCC_BGRA = fourcc('BGRA') >>> 0;
 const FRAME_FORMAT_PROGRESSIVE = 1;
 const TIMECODE_SYNTHESIZE = 9223372036854775807n; // INT64_MAX: let NDI fill in the timecode
 
-// Chromium hands us premultiplied alpha; NDI wants straight alpha. Accelerate's vImage
-// converts a 1080p frame in well under a millisecond.
-const accel = koffi.load('/System/Library/Frameworks/Accelerate.framework/Frameworks/vImage.framework/vImage');
-const VImageBuffer = koffi.struct('vImage_Buffer', { data: 'uint8_t *', height: 'size_t', width: 'size_t', rowBytes: 'size_t' });
-const vImageUnpremultiply = accel.func('long vImageUnpremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, uint32_t flags)');
+// Chromium hands us premultiplied alpha; NDI wants straight alpha.
+// macOS: Accelerate's vImage converts a 1080p frame in well under a millisecond.
+// Elsewhere: plain JS (unpremultiplyJs below), fast because most of a lyrics frame is either
+// fully transparent or fully opaque, and those pixels need no work.
+let unpremultiply;
+if (IS_MAC) {
+  const accel = koffi.load('/System/Library/Frameworks/Accelerate.framework/Frameworks/vImage.framework/vImage');
+  koffi.struct('vImage_Buffer', { data: 'uint8_t *', height: 'size_t', width: 'size_t', rowBytes: 'size_t' });
+  const vImageUnpremultiply = accel.func('long vImageUnpremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, uint32_t flags)');
+  unpremultiply = (buf, width, height) => {
+    const b = { data: buf, height, width, rowBytes: width * 4 };
+    const err = vImageUnpremultiply(b, b, 0);
+    if (err) throw new Error('vImageUnpremultiplyData_RGBA8888 failed: ' + err);
+  };
+} else {
+  unpremultiply = unpremultiplyJs;
+}
 
-function unpremultiply(buf, width, height) {
-  const b = { data: buf, height, width, rowBytes: width * 4 };
-  const err = vImageUnpremultiply(b, b, 0);
-  if (err) throw new Error('vImageUnpremultiplyData_RGBA8888 failed: ' + err);
+// 255 / alpha, scaled by 2^16 so the per-channel math stays in integers.
+const RECIP = new Int32Array(256);
+for (let a = 1; a < 256; a++) RECIP[a] = Math.round((255 * 65536) / a);
+
+// In-place premultiplied -> straight alpha for tightly packed BGRA (or RGBA: alpha is byte 3).
+// Int32 (not Uint32) keeps every value a small integer for V8, which is several times faster.
+// About 10 ms for a 1080p frame with 10% semi-transparent pixels on a laptop CPU, on the send
+// thread; pass --alpha premultiplied to skip it when the receiver takes premultiplied alpha.
+function unpremultiplyJs(buf, width, height) {
+  const n = width * height;
+  const px = new Int32Array(buf.buffer, buf.byteOffset, n);   // little-endian: alpha is the top byte
+  for (let i = 0; i < n; i++) {
+    const v = px[i];
+    if (v === 0) continue;                                     // fully transparent
+    const a = v >>> 24;
+    if (a === 255) continue;                                   // opaque: unchanged
+    const r = RECIP[a];
+    let c0 = ((v & 0xff) * r + 32768) >> 16; if (c0 > 255) c0 = 255;
+    let c1 = (((v >> 8) & 0xff) * r + 32768) >> 16; if (c1 > 255) c1 = 255;
+    let c2 = (((v >> 16) & 0xff) * r + 32768) >> 16; if (c2 > 255) c2 = 255;
+    px[i] = (a << 24) | (c2 << 16) | (c1 << 8) | c0;
+  }
 }
 
 class NdiSender {
@@ -120,4 +143,4 @@ class NdiSender {
   }
 }
 
-module.exports = { NdiSender, unpremultiply, listSources, ndiVersion: () => NDIlib_version(), libPath };
+module.exports = { NdiSender, unpremultiply, unpremultiplyJs, listSources, ndiVersion: () => NDIlib_version(), libPath };

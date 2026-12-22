@@ -35,7 +35,7 @@ Worship Lyrics reads the live slide from ProPresenter and turns the song into a 
 If ProPresenter must use a different port, quit the app and start it from Terminal with that port:
 
 ```bash
-open -a "Worship Lyrics" --args --url "http://localhost:8080/?port=NNNN"
+open -a "Worship Lyrics" --args --url="http://localhost:8080/?port=NNNN"
 ```
 
 ## 3. Prepare songs
@@ -259,7 +259,7 @@ While working on the code, `npm start` in `ndi-sender/` runs it without building
 
 The app sends `<MACHINE> (Lyrics)` at 1920×1080, 60 fps. If another source on the Mac already uses that name, it waits and takes over when that source stops. If nothing is running on port 8080, it starts its own lyrics server. When a `node serve.mjs` from the repo is already running on port 8080, the app uses that server and the repo's `settings.json`. Otherwise it keeps its look in `~/Library/Application Support/Worship Lyrics/settings.json`. Rebuild after changing the page or `config.js`.
 
-Options go after `npm start --`, for example `npm start -- --url "http://localhost:8080/?style=space" --fps 30`. For the built app, use `open "Worship Lyrics.app" --args --fps 30`:
+Options go after `npm start --`, for example `npm start -- --url="http://localhost:8080/?style=space" --fps 30`. For the built app, use `open "Worship Lyrics.app" --args --fps 30`:
 
 | Option | Default | What it does |
 |---|---|---|
@@ -267,7 +267,24 @@ Options go after `npm start --`, for example `npm start -- --url "http://localho
 | `--name` | `Lyrics` | NDI source name. Use different names to run more than one sender |
 | `--width`, `--height` | `1920`, `1080` | Output size in pixels |
 | `--fps` | `60` | Frame rate |
-| `--capture` | `texture` | `texture` takes frames straight from the GPU. `bitmap` is a slower fallback |
+| `--capture` | `texture` (macOS), `bitmap` (Windows) | `texture` takes frames straight from the GPU (macOS only). `bitmap` is a slower fallback |
+| `--alpha` | `straight` | `premultiplied` sends Chromium's pixels without converting them; tick **Premultiplied** on the receiving input |
 | `--verbose` | off | Logs the frame rate every 2 seconds, plus the page's console |
 
 How it stays smooth: Chromium renders the page on the GPU and hands over each frame as a GPU texture. A separate thread sends each frame the moment it's ready, so the output follows the page's own frame clock. `node tools/ndi-probe.js "Lyrics"` in `ndi-sender/` measures the smoothness of any NDI source.
+
+## Windows (experimental)
+
+The NDI sender also runs on Windows 10/11 (x64). Everything else (the page, the settings page, `serve.mjs`) is already cross-platform.
+
+1. Install [NDI Tools](https://ndi.video/tools/) (it includes the NDI runtime and sets `NDI_RUNTIME_DIR_V6`), and Node 18+ for Windows. Work from a folder on the Windows drive (not inside WSL).
+2. `cd ndi-sender && npm install && npm start`. With npm 11.21 or newer, if `npm start` says Electron failed to install, run `node node_modules/electron/install.js` once (npm now skips install scripts it hasn't been told to trust; `allowScripts` in `package.json` covers koffi). A dot appears in the tray (grey ring: no receivers, green: ProPresenter is receiving, orange: the NDI name is in use). Click it for the menu, including **Start with Windows**.
+3. `npm run build` makes `ndi-sender/dist/Worship Lyrics-win32-x64/Worship Lyrics.exe` and `Worship-Lyrics-win32-x64.zip`, with the NDI runtime DLL bundled.
+
+Differences from macOS:
+
+- Frames are captured with `--capture bitmap` (the GPU texture path reads macOS IOSurfaces). Check the frame rate with `--verbose`.
+- Chromium's premultiplied alpha is converted to straight alpha in JS on the send thread. To skip that work, start with `--alpha premultiplied` and tick **Premultiplied** on ProPresenter's NDI input instead of choosing Straight.
+- The source is named `<COMPUTER> (Lyrics)`; Windows computer names are usually upper case.
+- Write the page as `--url=http://...`, never `--url http://...` followed by other options: on Windows, Chromium quits silently when a URL argument is followed by more arguments.
+- If port 8080 is taken (a local web server, Docker, WSL), the app says so; start it with another port, for example `--url=http://localhost:8090/`.

@@ -16,5 +16,8 @@
     "@electron/packager": "^20.3.1",
     "electron": "^45.6.1"
   },
-  "productName": "Worship Lyrics"
+  "productName": "Worship Lyrics",
+  "allowScripts": {
+    "koffi@3.4.1": true
+  }
 }

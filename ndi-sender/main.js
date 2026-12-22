@@ -2,7 +2,7 @@
 // it as an NDI source, so ProPresenter can take it in without OBS.
 //
 //   npm start                                  -> NDI source "<MACHINE> (Lyrics)", 1920x1080, 60 fps
-//   npm start -- --name "Lyrics" --fps 30 --width 3840 --height 2160 --url "http://localhost:8080/?style=space"
+//   npm start -- --name "Lyrics" --fps 30 --width 3840 --height 2160 --url="http://localhost:8080/?style=space"
 //
 // It starts the repo's serve.mjs itself when nothing is answering at --url on this machine.
 // `npm run build` packages it as "Worship Lyrics.app" (see build.js).
@@ -15,7 +15,6 @@
 
 const { app, BrowserWindow, Tray, Menu, nativeImage, shell, dialog, powerSaveBlocker } = require('electron');
 const { Worker } = require('node:worker_threads');
-const { copySurface } = require('./iosurface');
 const { fork } = require('node:child_process');
 const path = require('node:path');
 const http = require('node:http');
@@ -24,23 +23,46 @@ const fs = require('node:fs');
 
 /* ---------------------------------------------------------------- options */
 
+// Options take "--name value" or "--name=value". On Windows, prefer "--url=...": Chromium quits
+// without a word (exit code -1) when a URL given as a separate argument is followed by more
+// arguments, e.g. `--url http://localhost:8080/ --fps 30`.
 function arg(name, fallback) {
+  const eq = process.argv.find((a) => a.startsWith('--' + name + '='));
+  if (eq) return eq.slice(name.length + 3);
   const i = process.argv.indexOf('--' + name);
   if (i > -1 && process.argv[i + 1] !== undefined) return process.argv[i + 1];
   const env = process.env['LYRICS_NDI_' + name.toUpperCase()];
   return env !== undefined ? env : fallback;
 }
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+
 const OPT = {
   url: arg('url', 'http://localhost:8080/'),
   name: arg('name', 'Lyrics'),   // ProPresenter sees "<this Mac's name> (Lyrics)"; same name OBS used
   width: Number(arg('width', 1920)),
   height: Number(arg('height', 1080)),
   fps: Number(arg('fps', 60)),
-  capture: arg('capture', 'texture'),   // 'texture' (GPU, smoother) or 'bitmap'
+  // 'texture' (GPU, smoother) or 'bitmap'. Texture capture reads macOS IOSurfaces, so other
+  // platforms use bitmap for now.
+  capture: arg('capture', IS_MAC ? 'texture' : 'bitmap'),
+  // 'straight' converts Chromium's premultiplied pixels to the straight alpha NDI expects.
+  // 'premultiplied' sends them as they are (saves CPU): tick "Premultiplied" on ProPresenter's input.
+  alpha: arg('alpha', 'straight'),
   verbose: process.argv.includes('--verbose'),
 };
+const VALUE_OPTIONS = ['url', 'name', 'width', 'height', 'fps', 'capture', 'alpha'];
+// This run's options as "--name=value", for starting the app again at login (see above for why).
+function loginArgs() {
+  const out = process.defaultApp ? [path.resolve(process.argv[1])] : [];   // npm start: the app folder
+  for (const k of VALUE_OPTIONS) if (process.argv.some((a) => a === '--' + k || a.startsWith('--' + k + '='))) out.push(`--${k}=${OPT[k]}`);
+  if (OPT.verbose) out.push('--verbose');
+  return out;
+}
 const pageUrl = new URL(OPT.url);
 const log = (...a) => console.log('[lyrics-ndi]', ...a);
+if (OPT.capture === 'texture' && !IS_MAC) { log('--capture texture is only available on macOS; using bitmap'); OPT.capture = 'bitmap'; }
+const { copySurface } = OPT.capture === 'texture' ? require('./iosurface') : {};
 
 // One page pixel = one output pixel, even on a Retina Mac.
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
@@ -83,9 +105,32 @@ function serverSetup() {
   return { script, env: { LYRICS_DATA_DIR: dataDir } };
 }
 
+// True when a Worship Lyrics server (serve.mjs) answers at origin, and not some other web server
+// that happens to use the port (a local WordPress, a Docker container, ...).
+function isLyricsServer(origin) {
+  return new Promise((resolve) => {
+    const req = http.get(origin + '/config.js', (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { if (body.length < 4096) body += d; });
+      res.on('end', () => resolve(res.statusCode === 200 && body.includes('LYRICS_CONFIG')));
+    });
+    req.setTimeout(1500, () => req.destroy());
+    req.on('error', () => resolve(false));
+  });
+}
+
 async function ensureServer() {
   if (!pageUrl.protocol.startsWith('http')) return;
-  if (await ping(pageUrl.origin + '/config.js')) return log('using the lyrics server already running at', pageUrl.origin);
+  if (await isLyricsServer(pageUrl.origin)) return log('using the lyrics server already running at', pageUrl.origin);
+  if (await ping(pageUrl.origin + '/')) {
+    const port = pageUrl.port || '80';
+    const msg = `Another program is already using port ${port} (${pageUrl.origin} is not the lyrics server), so the lyrics page can't start there.\n\n` +
+      `Close that program, or start Worship Lyrics on another port, for example:\n  --url http://localhost:8090/`;
+    log(msg.replace(/\n+/g, ' '));
+    dialog.showMessageBox({ type: 'warning', title: 'Worship Lyrics', message: 'Port ' + port + ' is in use', detail: msg });
+    return;
+  }
   if (!['localhost', '127.0.0.1', '[::1]'].includes(pageUrl.hostname)) return log('lyrics server at', pageUrl.origin, 'is not answering yet; will keep retrying');
   const port = pageUrl.port || '80';
   log('starting serve.mjs on port', port);
@@ -98,7 +143,7 @@ async function ensureServer() {
     stdio: 'inherit',
   });
   server.on('exit', (code) => { log('serve.mjs exited', code); server = null; });
-  for (let i = 0; i < 50 && !(await ping(pageUrl.origin + '/config.js')); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 50 && !(await isLyricsServer(pageUrl.origin)); i++) await new Promise((r) => setTimeout(r, 100));
 }
 
 /* ---------------------------------------------------------------- render */
@@ -170,11 +215,15 @@ function createWindow() {
   win = new BrowserWindow({
     width: OPT.width, height: OPT.height, show: false, frame: false, transparent: true,
     backgroundColor: '#00000000', useContentSize: true,
+    enableLargerThanScreen: true,
     webPreferences: {
       offscreen: OPT.capture === 'texture' ? { useSharedTexture: true, sharedTexturePixelFormat: 'argb' } : true,
       backgroundThrottling: false, contextIsolation: true, sandbox: true,
     },
   });
+  // Windows shrinks a new window to fit the screen's work area (1080 minus the taskbar on a 1080p
+  // screen). The window is never shown, so set the exact output size again.
+  if (!IS_MAC) win.setContentSize(OPT.width, OPT.height);
   win.webContents.setFrameRate(OPT.fps);
   win.webContents.on('paint', OPT.capture === 'texture' ? onTexturePaint : onBitmapPaint);
   win.webContents.on('did-fail-load', (_e, code, desc, _url, isMainFrame) => {
@@ -192,7 +241,7 @@ function createWindow() {
 
 function startWorker() {
   worker = new Worker(path.join(__dirname, 'send-worker.js'), {
-    workerData: { name: OPT.name, fps: OPT.fps, width: OPT.width, height: OPT.height, slots, ctrlBuf: ctrl.buffer },
+    workerData: { name: OPT.name, fps: OPT.fps, width: OPT.width, height: OPT.height, slots, ctrlBuf: ctrl.buffer, alpha: OPT.alpha },
   });
   worker.on('message', (m) => {
     if (m.error) { if (m.error !== sendError) log(m.error); sendError = m.error; return refreshTray(); }
@@ -206,7 +255,32 @@ function startWorker() {
   });
 }
 
-/* ---------------------------------------------------------------- menu bar */
+/* ---------------------------------------------------------------- menu bar / tray */
+
+// macOS shows the state as text next to an empty menu-bar icon ("NDI ● 1"). Windows and Linux
+// trays can only show an icon, so the state is a small dot drawn here (no image files needed):
+// grey ring = no receivers, green = receiving, orange = error.
+const TRAY_COLORS = { idle: [0x9a, 0xa0, 0xa6], live: [0x2e, 0xcc, 0x71], error: [0xf3, 0x9c, 0x12] };
+const trayIcons = {};
+function trayIcon(state) {
+  if (IS_MAC) return nativeImage.createEmpty();
+  if (trayIcons[state]) return trayIcons[state];
+  const img = nativeImage.createEmpty();
+  for (const [size, scaleFactor] of [[16, 1], [24, 1.5], [32, 2]]) {
+    const buf = Buffer.alloc(size * size * 4);            // BGRA, premultiplied
+    const [r, g, b] = TRAY_COLORS[state];
+    const c = (size - 1) / 2, outer = size * 0.44, ring = size * 0.14;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - c, y - c);
+      let a = Math.max(0, Math.min(1, outer - d + 0.5));  // anti-aliased disc
+      if (state === 'idle') a *= Math.max(0, Math.min(1, d - (outer - ring) + 0.5));  // ring only
+      const i = (y * size + x) * 4;
+      buf[i] = Math.round(b * a); buf[i + 1] = Math.round(g * a); buf[i + 2] = Math.round(r * a); buf[i + 3] = Math.round(255 * a);
+    }
+    img.addRepresentation({ scaleFactor, width: size, height: size, buffer: buf });
+  }
+  return (trayIcons[state] = img);
+}
 
 let lastPaintCount = Date.now();
 function refreshTray() {
@@ -217,8 +291,9 @@ function refreshTray() {
   const { sendFps, late, torn, receivers } = status;
   if (OPT.verbose || late) log(`sending ${sendFps} fps, page drew ${paintFps} fps (${copyMs} ms per frame copy), ${receivers} receiver(s)` + (late ? `, ${late} late` : '') + (torn ? `, ${torn} retried` : ''));
   if (!tray) return;
-  tray.setTitle(sendError ? 'NDI ⚠' : receivers ? `NDI ● ${receivers}` : 'NDI ○');
-  tray.setToolTip(`${OPT.name}: ${receivers} receiver(s)`);
+  if (IS_MAC) tray.setTitle(sendError ? 'NDI ⚠' : receivers ? `NDI ● ${receivers}` : 'NDI ○');
+  else tray.setImage(trayIcon(sendError ? 'error' : receivers ? 'live' : 'idle'));
+  tray.setToolTip(`Worship Lyrics: NDI "${OPT.name}", ` + (sendError ? 'name in use, waiting' : `${receivers} receiver(s)`));
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: `NDI source: ${OPT.name}`, enabled: false },
     ...(sendError ? [{ label: `⚠ "${OPT.name}" is in use by another app (OBS?). Waiting for it to stop…`, enabled: false }] : []),
@@ -228,6 +303,10 @@ function refreshTray() {
     { type: 'separator' },
     { label: 'Open Settings Page', click: () => shell.openExternal(pageUrl.origin + '/settings.html') },
     { label: 'Reload Lyrics Page', click: () => win && win.webContents.reloadIgnoringCache() },
+    ...(IS_WIN ? [{
+      label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings({ args: loginArgs() }).openAtLogin,
+      click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, args: loginArgs() }),
+    }] : []),
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
     { type: 'separator' },
@@ -256,9 +335,10 @@ app.whenReady().then(async () => {
   if (clash) log(`warning: "${clash}" is already on the network (OBS still sending it?). This feed starts as soon as that one stops, or pass --name to use another name.`);
   await ensureServer();
   startWorker();
-  log(`sending "${OPT.name}" at ${OPT.width}x${OPT.height}, ${OPT.fps} fps, from ${pageUrl.href}`);
+  log(`sending "${OPT.name}" at ${OPT.width}x${OPT.height}, ${OPT.fps} fps, ${OPT.capture} capture, ${OPT.alpha} alpha, from ${pageUrl.href}`);
   createWindow();
-  tray = new Tray(nativeImage.createEmpty());
+  tray = new Tray(trayIcon('idle'));
+  if (!IS_MAC) tray.on('click', () => tray.popUpContextMenu());   // left click opens the menu too
   refreshTray();
 });
 
