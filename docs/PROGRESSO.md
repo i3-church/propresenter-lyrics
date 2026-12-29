@@ -17,7 +17,8 @@ ProPresenter no Windows). Branch: `windows-port`.
 | Sender NDI (Electron) em modo mock | ✅ verificado | Fonte `<PC> (Lyrics)` 1920×1080 aparece e é recebida pelo `ndi-probe` |
 | Fluidez | ⚠️ ~51–54 fps | Alvo 60. Gargalo: captura bitmap (~10 ms/frame na thread principal) |
 | Teste com ProPresenter de verdade | ✅ funciona (dev) | 2026-12-22, ProPresenter em pt-BR: letras chegam, prop + look ok. Rolagem "um pouco engasgada" no laptop de dev (sem GPU dedicada, sobrecarregado) |
-| Teste no PC da igreja | ⏳ 2026-12-23 | Decide se precisa da leitura D3D11 |
+| Teste no PC da igreja | ✅ fluido | 2026-12-28: rolagem fluida. Troca de slide parece alguns ms mais lenta que o ProPresenter puro. Log de fps ainda não coletado |
+| Log em arquivo | ✅ verificado | `%APPDATA%\worship-lyrics-ndi\<nome>\lyrics-ndi.log`, bandeja → Open Log. Inclui a saída do `serve.mjs` |
 | Build `.exe` (`npm run build`) | ⏳ não testado | Código pronto em `build.js` |
 | "Start with Windows" | ⏳ não testado | Item no menu da bandeja |
 
@@ -59,6 +60,8 @@ ler o frame direto da GPU (textura D3D11 compartilhada que o Electron entrega no
   aqui use `--url=http://localhost:8090/?mock=1`. Na máquina da igreja provavelmente estará livre.
 - **npm 11.21+ pula scripts de instalação**: o koffi precisa de `allowScripts`; o binário do Electron
   pode faltar — rode `node node_modules/electron/install.js`.
+- **No Windows o Electron não escreve no PowerShell** (é programa de janela): `console.log` some.
+  Por isso o log também vai para arquivo (bandeja → Open Log).
 - **Electron/NDI rodam no lado Windows**, não dentro do WSL. Node dentro do WSL é ~3× mais lento e
   engana benchmarks. Cópia de trabalho Windows: `C:\Users\ViniciusArantes\dev\propresenter-lyrics`
   (sincronizada do WSL com `rsync`, sem `.git`/`node_modules`).
@@ -82,11 +85,16 @@ node tools\ndi-probe.js Lyrics --seconds 12     # mede a fluidez
 
 ## Próximos passos
 
-1. Teste no PC da igreja (ver "Instalar no PC da igreja" abaixo). No ProPresenter em português, os
-   Props ficam no painel direito (Show Controls); o editor do prop abre com duplo clique.
-2. Com o resultado do PC da igreja, decidir se ~52 fps basta; senão, implementar leitura da textura D3D11 (`iosurface.js` equivalente).
-3. Testar `npm run build` e o `.exe` empacotado; testar "Start with Windows".
-4. Commit / PR no fork.
+1. Coletar o log de fps no PC da igreja (`--verbose`, depois bandeja → Open Log).
+2. Investigar o atraso na troca de slide: polling 100 ms + stream, buffer do receptor NDI no
+   ProPresenter e a captura bitmap somam latência; a animação em si dura `scrollMs` (520 ms).
+3. Se o log mostrar menos de ~58 fps no PC da igreja, implementar a leitura da textura D3D11
+   (equivalente ao `iosurface.js`).
+4. Testar `npm run build` e o `.exe` empacotado; testar "Start with Windows".
+5. Merge da PR #1 (https://github.com/i3-church/propresenter-lyrics/pull/1).
+
+Dica: no ProPresenter em português, os Props ficam no painel direito (Show Controls); o editor do
+prop abre com duplo clique.
 
 ## Instalar no PC da igreja
 

@@ -20,6 +20,7 @@ const path = require('node:path');
 const http = require('node:http');
 const os = require('node:os');
 const fs = require('node:fs');
+const util = require('node:util');
 
 /* ---------------------------------------------------------------- options */
 
@@ -60,7 +61,17 @@ function loginArgs() {
   return out;
 }
 const pageUrl = new URL(OPT.url);
-const log = (...a) => console.log('[lyrics-ndi]', ...a);
+// Everything logged also goes to a file (tray menu → Open Log): on Windows, Electron is a windowed
+// program and its console output never reaches the terminal that started it. Lines logged before
+// the file is open are held until then.
+let logFd = null;
+const pendingLog = [];
+const log = (...a) => {
+  console.log('[lyrics-ndi]', ...a);
+  const line = `${new Date().toLocaleString('sv')} ${util.format(...a)}\n`;
+  if (logFd === null) return pendingLog.push(line);
+  try { fs.writeSync(logFd, line); } catch {}   // written at once, so nothing is lost when the app exits
+};
 if (OPT.capture === 'texture' && !IS_MAC) { log('--capture texture is only available on macOS; using bitmap'); OPT.capture = 'bitmap'; }
 const { copySurface } = OPT.capture === 'texture' ? require('./iosurface') : {};
 
@@ -72,7 +83,22 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 // One copy per NDI source name (two different names, e.g. two outputs, can run side by side).
 app.setPath('userData', path.join(app.getPath('appData'), 'worship-lyrics-ndi', OPT.name.replace(/[^\w.-]+/g, '_')));
+const LOG_FILE = path.join(app.getPath('userData'), 'lyrics-ndi.log');
 if (!app.requestSingleInstanceLock()) { log(`"${OPT.name}" is already running`); app.exit(0); }
+else openLogFile();
+
+// Start a fresh log each run and keep the previous one as lyrics-ndi.old.log.
+function openLogFile() {
+  try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    if (fs.existsSync(LOG_FILE)) fs.renameSync(LOG_FILE, LOG_FILE.replace(/\.log$/, '.old.log'));
+    logFd = fs.openSync(LOG_FILE, 'w');
+    for (const line of pendingLog) fs.writeSync(logFd, line);
+  } catch (e) {
+    console.error('[lyrics-ndi] cannot write the log file', LOG_FILE, e.message);
+  }
+  pendingLog.length = 0;
+}
 
 /* ---------------------------------------------------------------- lyrics server */
 
@@ -140,8 +166,11 @@ async function ensureServer() {
   server = fork(setup.script, ['--port', port], {
     cwd: path.dirname(setup.script),
     env: { ...process.env, ...setup.env, ELECTRON_RUN_AS_NODE: '1' },
-    stdio: 'inherit',
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+  for (const out of [server.stdout, server.stderr]) {
+    out.on('data', (d) => { for (const l of String(d).split(/\r?\n/)) if (l.trim()) log('serve.mjs:', l); });
+  }
   server.on('exit', (code) => { log('serve.mjs exited', code); server = null; });
   for (let i = 0; i < 50 && !(await isLyricsServer(pageUrl.origin)); i++) await new Promise((r) => setTimeout(r, 100));
 }
@@ -303,6 +332,7 @@ function refreshTray() {
     { type: 'separator' },
     { label: 'Open Settings Page', click: () => shell.openExternal(pageUrl.origin + '/settings.html') },
     { label: 'Reload Lyrics Page', click: () => win && win.webContents.reloadIgnoringCache() },
+    { label: 'Open Log', click: () => shell.openPath(LOG_FILE) },
     ...(IS_WIN ? [{
       label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings({ args: loginArgs() }).openAtLogin,
       click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, args: loginArgs() }),

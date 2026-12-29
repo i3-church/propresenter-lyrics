@@ -269,7 +269,7 @@ Options go after `npm start --`, for example `npm start -- --url="http://localho
 | `--fps` | `60` | Frame rate |
 | `--capture` | `texture` (macOS), `bitmap` (Windows) | `texture` takes frames straight from the GPU (macOS only). `bitmap` is a slower fallback |
 | `--alpha` | `straight` | `premultiplied` sends Chromium's pixels without converting them; tick **Premultiplied** on the receiving input |
-| `--verbose` | off | Logs the frame rate every 2 seconds, plus the page's console |
+| `--verbose` | off | Logs the frame rate every 2 seconds, plus the page's console. The log is also written to a file: menu → **Open Log** |
 
 How it stays smooth: Chromium renders the page on the GPU and hands over each frame as a GPU texture. A separate thread sends each frame the moment it's ready, so the output follows the page's own frame clock. `node tools/ndi-probe.js "Lyrics"` in `ndi-sender/` measures the smoothness of any NDI source.
 
@@ -283,7 +283,7 @@ The NDI sender also runs on Windows 10/11 (x64). Everything else (the page, the 
 
 Differences from macOS:
 
-- Frames are captured with `--capture bitmap` (the GPU texture path reads macOS IOSurfaces). Check the frame rate with `--verbose`.
+- Frames are captured with `--capture bitmap` (the GPU texture path reads macOS IOSurfaces). Check the frame rate with `--verbose`, then tray → **Open Log**: Electron's console output doesn't reach PowerShell on Windows, so the log file is the place to read it (`%APPDATA%\worship-lyrics-ndi\<name>\lyrics-ndi.log`; the previous run is kept as `lyrics-ndi.old.log`).
 - Chromium's premultiplied alpha is converted to straight alpha in JS on the send thread. To skip that work, start with `--alpha premultiplied` and tick **Premultiplied** on ProPresenter's NDI input instead of choosing Straight.
 - The source is named `<COMPUTER> (Lyrics)`; Windows computer names are usually upper case.
 - Write the page as `--url=http://...`, never `--url http://...` followed by other options: on Windows, Chromium quits silently when a URL argument is followed by more arguments.
