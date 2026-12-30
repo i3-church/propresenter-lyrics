@@ -6,7 +6,7 @@ Leia isto primeiro ao retomar.
 ## Objetivo atual
 
 Rodar o **Worship Lyrics** no **Windows**, no mesmo computador do ProPresenter 7 (a igreja usa
-ProPresenter no Windows). Branch: `windows-port`.
+ProPresenter no Windows). Branch: `main` (o port veio da PR #1, `windows-port`, mergeada em 2026-12-30).
 
 ## Estado
 
@@ -91,7 +91,7 @@ node tools\ndi-probe.js Lyrics --seconds 12     # mede a fluidez
 3. Se o log mostrar menos de ~58 fps no PC da igreja, implementar a leitura da textura D3D11
    (equivalente ao `iosurface.js`).
 4. Testar `npm run build` e o `.exe` empacotado; testar "Start with Windows".
-5. Merge da PR #1 (https://github.com/i3-church/propresenter-lyrics/pull/1).
+5. ~~Merge da PR #1~~ feito em 2026-12-30 (`635ddd4`). Novo trabalho: branch a partir do `main`.
 
 Dica: no ProPresenter em português, os Props ficam no painel direito (Show Controls); o editor do
 prop abre com duplo clique.
@@ -101,7 +101,7 @@ prop abre com duplo clique.
 1. Instalar Node.js LTS (Windows), Git e NDI Tools.
 2. PowerShell:
    ```powershell
-   git clone -b windows-port https://github.com/i3-church/propresenter-lyrics
+   git clone https://github.com/i3-church/propresenter-lyrics
    cd propresenter-lyrics\ndi-sender
    npm install
    node node_modules\electron\install.js   # só se npm start reclamar do Electron
