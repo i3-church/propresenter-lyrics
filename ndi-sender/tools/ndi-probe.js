@@ -11,7 +11,7 @@ const argv = (n, d) => { const i = process.argv.indexOf('--' + n); return i > -1
 const seconds = Number(argv('seconds', 10));
 const savePath = argv('save', null);
 
-const lib = koffi.load(process.env.NDI_LIB || '/usr/local/lib/libndi.dylib');
+const lib = koffi.load(require('../ndi-lib-path').findNdiLib());   // same runtime search as the sender (macOS and Windows)
 const Source = koffi.struct('NDIlib_source_t', { p_ndi_name: 'const char *', p_url_address: 'const char *' });
 const FindCreate = koffi.struct('NDIlib_find_create_t', { show_local_sources: 'bool', p_groups: 'const char *', p_extra_ips: 'const char *' });
 const RecvCreate = koffi.struct('NDIlib_recv_create_v3_t', {

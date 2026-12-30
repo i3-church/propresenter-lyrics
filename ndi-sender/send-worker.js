@@ -14,7 +14,8 @@
 const { workerData, parentPort } = require('node:worker_threads');
 const { NdiSender, unpremultiply } = require('./ndi');
 
-const { name, fps, width, height, slots, ctrlBuf } = workerData;
+const { name, fps, width, height, slots, ctrlBuf, alpha } = workerData;
+const convertAlpha = alpha !== 'premultiplied';   // 'premultiplied': send Chromium's pixels as they are
 const PUB = 0, STOP = 1, SEQ0 = 2, COUNT = 4;
 const ctrl = new Int32Array(ctrlBuf);
 const slotBufs = slots.map((b) => Buffer.from(b));   // written by the main thread
@@ -60,7 +61,7 @@ while (Atomics.load(ctrl, STOP) === 0) {
     const s1 = Atomics.load(ctrl, SEQ0 + slot);
     slotBufs[slot].copy(staging, 0, 0, bytes);
     if ((s1 & 1) === 0 && Atomics.load(ctrl, SEQ0 + slot) === s1) {
-      unpremultiply(staging, width, height);
+      if (convertAlpha) unpremultiply(staging, width, height);
       [staging, sending] = [sending, staging];
       lastCount = count;
     } else torn++;

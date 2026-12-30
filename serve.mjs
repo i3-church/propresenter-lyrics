@@ -161,7 +161,7 @@ function proxy(req, res, host, port, rest) {
   });
 }
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const m = url.pathname.match(/^\/pp\/([A-Za-z0-9.\-]+):(\d{1,5})(\/(?:v1\/.*|version))$/);
   if (m) return proxy(req, res, m[1], Number(m[2]), m[3] + url.search);
@@ -181,7 +181,13 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': MIME[path.extname(full)] || 'application/octet-stream', 'cache-control': 'no-store' });
     res.end(data);
   });
-}).listen(PORT, () => {
+});
+server.on('error', (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  console.error(`Worship Lyrics: port ${PORT} is already used by another program. Close it, or use another port: node serve.mjs --port 8090`);
+  process.exit(1);
+});
+server.listen(PORT, () => {
   console.log(`Worship Lyrics: http://localhost:${PORT}/`);
   console.log(`  mock mode:  http://localhost:${PORT}/?mock=1`);
   console.log(`  settings:   http://localhost:${PORT}/settings.html`);
